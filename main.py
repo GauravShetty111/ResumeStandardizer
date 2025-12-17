@@ -32,7 +32,7 @@ def check_page_break(c, y):
     return y
 
 
-def render_resume_from_state(state, output_path="final_resume.pdf"):
+def render_resume_from_state(state, output_path="output/final_resume.pdf"):
     resume = state["resume"]
 
     c = canvas.Canvas(output_path, pagesize=A4)

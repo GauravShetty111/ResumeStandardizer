@@ -71,3 +71,4 @@ add_image_watermark_to_pdf(
     opacity=0.25,                          
     scale=3.0                             
 )
+
