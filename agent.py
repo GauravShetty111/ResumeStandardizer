@@ -25,6 +25,8 @@ class State(TypedDict):
     reference_file_path :str
     content: str
     parse_data: str
+    classified_pages :str
+    sections:Annotated[List[str],operator.add]
 
 
 llm = ChatGroq(
@@ -174,60 +176,36 @@ def get_reference(state: State):
         # ---------- PARAGRAPH ----------
         elif near(line["x_start"], 72):
             line["type"] = "PARAGRAPH"
-    for line in classified_pages:
-        if line["type"] =="SECTION_HEADER":
-            print(line["text"])
+    
+    # for line in classified_pages:
+    #     if line["type"] =="SECTION_HEADER":
+    #         print(line["text"])
+    state["classified_pages"] = classified_pages
+    return state
+
+
+def get_sections(state:State):
+    try:
+        classified_pages = state["classified_pages"]
+        sections = []
+        for line in classified_pages:
+            if line["type"] == "SECTION_HEADER":
+                sections.append(line["text"])
+        sections.insert(0,"Name")
+        sections = [f for f in sections if "Project Name" not in f and "Technologies/Libraries" not in f]
+        print("Sections are")
+        print(sections)
+        state["sections"] = sections
+        return state
+    
+    except Exception as e:
+        return f"Erro getting Sections: {str(e)}"
 
 
 
 
 
 
-
-
-def get_experience(state: State):
-    content = state["content"]
-    system_prompt = """You are a resume experience parsing engine.
-    Your task is to extract ONLY professional corporate work experience and structure it by company.
-    Rules:
-    - Think internally but DO NOT reveal reasoning.
-    - Extract ONLY corporate/professional experience (ignore education, projects, achievements).
-    - Group experience by company name.
-    - Each company name must appear ONLY ONCE as a key.
-    - Under each company, list contributions and responsibilities as an array.
-    - Remove duplicate or repeated contributions.
-    - Normalize wording while preserving meaning.
-    - Do NOT include years, dates, or durations.
-    - Do NOT invent or infer information.
-    - Return ONLY valid JSON.
-    - Do NOT include markdown, comments, or explanations.
-    """
-    human_prompt = f"""Given the following resume text, extract professional experience grouped by company.
-        Resume text:
-        {content}
-
-        Instructions:
-        - Identify company names from professional work experience. Dont Include Evry company in the Resume But only with Professional Experience section
-        - Use each company name as a JSON key.
-        - Under each company key, list all roles, responsibilities, and contributions performed.
-        - Each contribution must be a single concise sentence.
-        - Do NOT include dates, years, or educational information.
-        - Remove duplicate or repeated contributions.
-        - If multiple roles exist under the same company, merge them under the same company key.
-
-        Output format:
-        "experience": 
-            "<Company Name>": [
-            "Contribution 1",
-            "Contribution 2"
-            ]
-    """
-    messages = [
-        SystemMessage(content=system_prompt),
-        HumanMessage(content=human_prompt.format(content=content)),
-    ]
-
-    print(response.content)
 
 
 def parse_data(state: State):
@@ -284,9 +262,14 @@ def parse_data(state: State):
         ]
         }
 """
-    human_prompt = f""""**Target Keys**: `Name`, `Education`, `Experience`, `Skills` (Programming Languages, Frameworks, System Design, etc.), `Projects`
+    sections = ""
+    get_section = state["sections"]
+    for i in get_section:
+        sections = sections+"`" + i +"`"+ " "
+    print(sections)
+    human_prompt = f""""**Target Keys**: {sections}
     **Text to process**:  {content}"""
-
+    # print(human_prompt)
     try:
         agent = create_agent(
             model=llm,
@@ -297,82 +280,14 @@ def parse_data(state: State):
         # state["parse_data"] = json.loads(state["parse_data"])
         resString = resString.replace("```json", "").replace("```", "")
         resString = json.loads(resString)
+        pprint.pprint(resString)
         state["parse_data"] = resString
         return state
     except Exception as  e:
         print("Unable to parse Data:  ",e)
     return state
-def parse_data_reference(state: State):
-    content = state["content"]
-    system_prompt = """
-    You are a Resume Parsing Agent  
-    **Role**: You are a precise data extraction engine. Your task is to transform unstructured text into a JSON object.
 
-    **Rules**:
 
-    - **Keys**: Use the main Section Headers (e.g., `Education`, `Skills`, `Experience`) as the keys.  
-    - **Values**: Every value must be an **Array of Strings**.  
-    - **Fidelity**: Do not summarize, edit, or shorten the data. Every bullet point or sentence must be preserved **exactly as written**.  
-    - **Output**: Return **only valid JSON**. No conversational filler.
-    -**Duplication**: Do not add any duplicate Data again in the output
-
-    **Few-Shot Examples**
-
-    *Input*:  
-        EDUCATION
-        University of Tech - BS in Computer Science (2020)
-        GPA: 3.9/4.0
-
-        SKILLS
-        Python, Java, and C++
-        Project Management
-    *Output*:  
-        ```json
-        {
-        "Education": [
-            "University of Tech - BS in Computer Science (2020)",
-            "GPA: 3.9/4.0"
-        ],
-        "Skills": [
-            "Python, Java, and C++",
-            "Project Management"
-        ]
-        }
-        *Input*:
-            EXPERIENCE  
-            Lead Developer at Google. Managed a team of 10.  
-            Developed a new cloud API.  
-
-            CERTIFICATIONS  
-            AWS Solutions Architect (2023
-        *Output*:
-        {
-        "Experience": [
-            "Lead Developer at Google. Managed a team of 10.",
-            "Developed a new cloud API."
-        ],
-        "Certifications": [
-            "AWS Solutions Architect (2023)"
-        ]
-        }
-"""
-    human_prompt = f""""**Target Keys**: `Name`, `Education`, `Experience`, `Skills` (Programming Languages, Frameworks, System Design, etc.), `Projects`
-    **Text to process**:  {content}"""
-
-    try:
-        agent = create_agent(
-            model=llm,
-            system_prompt=system_prompt,
-        )
-        response = agent.invoke({"messages": [HumanMessage(human_prompt)]})
-        resString= response["messages"][-1].content
-        resString = resString.replace("```json", "").replace("```", "")
-        resString = json.loads(resString)
-        state["parse_data"] = resString
-        return state
-    except Exception as e:
-        print("Unable to parse Data:  ",e)
-    return state
 
 
 
@@ -382,14 +297,15 @@ workflow.add_node("get_name", get_name)
 workflow.add_node("get_content", get_content)
 workflow.add_node("get_summary", get_summary)
 workflow.add_node("get_reference", get_reference)
-workflow.add_node("get_experience", get_experience)
+# workflow.add_node("get_experience", get_experience)
 workflow.add_node("parse_data", parse_data)
+workflow.add_node("get_sections", get_sections)
 
 workflow.add_edge(START, "get_content")
 workflow.add_edge("get_content", "get_reference")
-# workflow.add_edge("parse_data", "remove_duplicates")
-# workflow.add_edge("remove_duplicates", END)
-workflow.add_edge("get_reference", END)
+workflow.add_edge("get_reference", "get_sections")
+workflow.add_edge("get_sections", "parse_data")
+workflow.add_edge("parse_data",END)
 
 graph = workflow.compile()
 response = graph.invoke({"file_path": "Resume/Karthik_Resume.pdf","reference_file_path":"refernce/referencePDF.pdf"})
