@@ -9,6 +9,7 @@ from reportlab.lib.pagesizes import A4
 from reportlab.pdfgen import canvas
 from reportlab.lib.units import inch
 from main import render_resume_from_state
+import os
 
 
 from langchain.agents import create_agent
@@ -34,7 +35,7 @@ class State(TypedDict):
 
 
 llm = ChatGroq(
-    model="groq/compound",
+    model="llama-3.3-70b-versatile",
     temperature=0,
     max_tokens=None,
     max_retries=2,
@@ -54,7 +55,12 @@ def get_content(state: State):
         state["content"] = "\n".join(text_content)
         return state
     except Exception as e:
-        return f"Error reading PDF: {str(e)}"
+        return {
+            **state,
+            "error": str(e),
+            "status": "FAILED"
+        }
+
 
 
 def get_content_strutured(state: State):
@@ -74,6 +80,9 @@ def get_content_strutured(state: State):
     If a field is missing, return an empty array or empty object.
 
     You output VALID JSON ONLY.
+    Do not add 
+    **Final JSON Output**
+    **json** or anything similar before or after the json object
     """
     human_prompt = """Extract resume information from the content below and return it in EXACTLY the following JSON format.
 
@@ -153,6 +162,7 @@ def get_content_strutured(state: State):
     - No explanations
     - No trailing commas
     - No comments
+    - Do not contain anything rather than the JSON object not even the json text
 
     RESUME CONTENT:
     <<<
@@ -161,22 +171,32 @@ def get_content_strutured(state: State):
     """.format(
         RESUME_TEXT=state["content"]
     )
+    try:
+        messages = [
+            SystemMessage(content=system_prompt),
+            HumanMessage(content=human_prompt),
+        ]
 
-    messages = [
-        SystemMessage(content=system_prompt),
-        HumanMessage(content=human_prompt),
-    ]
+        response = llm.invoke(messages)
+        jsoncontent = response.content
 
-    response = llm.invoke(messages)
-    print(response.content)
-    jsonResponse = json.loads(response.content)
-    state["parse_data"] = jsonResponse
-    print(type(jsonResponse))
-    return state
+        if "json" or "```" in jsoncontent.lower():
+            jsoncontent = jsoncontent.strip("```json").strip("```")
 
+        jsoncontent = jsoncontent.strip()
+        print("=================== Raw Response from LLM =======================")
+        print(response.content)
+        print("Json content Conversion Start")
+        jsonResponse = json.loads(jsoncontent)
+        print("Json content Conversion End")
+        state["parse_data"] = jsonResponse
+        return state
+    except Exception as e:
+        return f"Error extracting content: {str(e)}"
+    
 
 def generate_PDF(state: State):
-    
+
     print("Called ")
     result = render_resume_from_state(state["parse_data"])
     print(result)
@@ -203,10 +223,24 @@ workflow.add_edge("generate_pdf", END)
 graph = workflow.compile()
 
 
-response = graph.invoke(
-    {
-        "file_path": "Resume/Untitled design (3).pdf",
-    }
-)
+# response = graph.invoke(
+#     {
+#         "file_path": "Resume/Karthik_Resume.pdf",
+#     }
+# )
 
 
+INPUT_DIR = "ResumeFolder"
+
+for filename in os.listdir(INPUT_DIR):
+    try:
+        if filename.endswith(".pdf"):
+            file_path = os.path.join(INPUT_DIR, filename)
+            response = graph.invoke(
+                {
+                    "file_path": file_path,
+                }
+            )
+            print(response)
+    except Exception as e:
+        print(f"Error processing {filename}: {e}")
