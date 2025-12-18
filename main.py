@@ -1,35 +1,40 @@
 from reportlab.lib.pagesizes import A4
 from reportlab.pdfgen import canvas
+from reportlab.lib.colors import HexColor, white
+from reportlab.lib.utils import simpleSplit, ImageReader
 from datetime import datetime
-from reportlab.lib.utils import simpleSplit
+import os
+
+# ---------------- PAGE CONFIG ----------------
 
 PAGE_WIDTH, PAGE_HEIGHT = A4
-
 LEFT_MARGIN = 72
 RIGHT_MARGIN = PAGE_WIDTH - 72
 TOP_MARGIN = PAGE_HEIGHT - 72
 BOTTOM_MARGIN = 72
 LINE_HEIGHT = 14
+HEADER_HEIGHT = 90
 
-NAME_X = 300
-TEXT_X = 72
-SECTION_X = 72
-BULLET_X = 108
+# ---------------- COLORS ----------------
 
+BG_DARK = HexColor("#0A0F20")
+PRIMARY = HexColor("#2155D5")
+SECTION = HexColor("#0B3A3E")
+TEXT = HexColor("#091448")
 
-# ----------------- HELPERS -----------------
+# ---------------- HELPERS ----------------
 
-def draw_text(c, text, x, y, max_width, size=10, bold=False):
+def draw_text(c, text, x, y, max_width, size=10, bold=False, color=TEXT):
     font = "Helvetica-Bold" if bold else "Helvetica"
     c.setFont(font, size)
+    c.setFillColor(color)
 
     lines = simpleSplit(text, font, size, max_width)
     for line in lines:
         if y < BOTTOM_MARGIN:
             c.showPage()
-            y = TOP_MARGIN
-            c.setFont(font, size)
-
+            draw_header(c)
+            y = TOP_MARGIN - HEADER_HEIGHT
         c.drawString(x, y, line)
         y -= LINE_HEIGHT
 
@@ -37,47 +42,108 @@ def draw_text(c, text, x, y, max_width, size=10, bold=False):
 
 
 def draw_bullet(c, text, y):
-    y = draw_text(c, "•", BULLET_X - 12, y, 12)
+    c.setFont("Helvetica-Bold", 10)
+    c.setFillColor(PRIMARY)
+    c.drawString(LEFT_MARGIN, y, "•")
     return draw_text(
         c,
         text,
-        BULLET_X,
-        y + LINE_HEIGHT,          # align bullet text with dot
-        RIGHT_MARGIN - BULLET_X
+        LEFT_MARGIN + 14,
+        y,
+        RIGHT_MARGIN - LEFT_MARGIN - 14
     )
 
 
-def generate_output_path(name, output_dir):
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    safe_name = name.replace(" ", "_")
-    return f"{output_dir}/{safe_name}_{timestamp}.pdf"
+def section_title(c, title, y):
+    y = draw_text(
+        c,
+        title.upper(),
+        LEFT_MARGIN,
+        y,
+        RIGHT_MARGIN - LEFT_MARGIN,
+        size=12,
+        bold=True,
+        color=SECTION
+    )
+    c.setStrokeColor(SECTION)
+    c.setLineWidth(1)
+    c.line(LEFT_MARGIN, y + 6, RIGHT_MARGIN, y + 6)
+    return y - 14
 
 
-# ----------------- RENDERER -----------------
+def output_path(name):
+    os.makedirs("OutputFolder", exist_ok=True)
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+    return f"OutputFolder/{name.replace(' ', '_')}_{ts}.pdf"
+
+# ---------------- HEADER ----------------
+
+def draw_header(c, logo_path="refernce/logoWhite.png"):
+    # Header background
+    c.setFillColor(BG_DARK)
+    c.rect(0, PAGE_HEIGHT - HEADER_HEIGHT, PAGE_WIDTH, HEADER_HEIGHT, stroke=0, fill=1)
+
+    # Company Name (LEFT aligned)
+    c.setFillColor(PRIMARY)
+    c.setFont("Helvetica-Bold", 16)
+    c.drawString(
+        LEFT_MARGIN,
+        PAGE_HEIGHT - HEADER_HEIGHT + 45,
+        ""
+    )
+
+    # Tagline (LEFT aligned)
+    c.setFont("Helvetica", 9)
+    c.setFillColor(white)
+    c.drawString(
+        LEFT_MARGIN,
+        PAGE_HEIGHT - HEADER_HEIGHT + 28,
+        ""
+    )
+
+    # Logo (RIGHT aligned)
+    if os.path.exists(logo_path):
+        logo_width = 80
+        logo_height = 64
+        x_logo = PAGE_WIDTH - RIGHT_MARGIN -40
+        y_logo = PAGE_HEIGHT - HEADER_HEIGHT + 10
+
+        logo = ImageReader(logo_path)
+        c.drawImage(
+            logo,
+            x_logo,
+            y_logo,
+            width=logo_width,
+            height=logo_height,
+            mask="auto"
+        )
+
+
+
+# ---------------- RENDERER ----------------
 
 def render_resume_from_state(state):
-    OUTPUT_DIR = "OutputFolder"
     resume = state["resume"]
-    output_path = generate_output_path(resume["name"], OUTPUT_DIR)
+    c = canvas.Canvas(output_path(resume["name"]), pagesize=A4)
+    draw_header(c)
 
-    c = canvas.Canvas(output_path, pagesize=A4)
-    y = TOP_MARGIN
+    y = PAGE_HEIGHT - HEADER_HEIGHT - 30
 
-    # Name
     y = draw_text(
         c,
         resume["name"],
-        NAME_X,
+        LEFT_MARGIN,
         y,
-        RIGHT_MARGIN - NAME_X,
-        size=14,
-        bold=True
+        RIGHT_MARGIN - LEFT_MARGIN,
+        size=20,
+        bold=True,
+        color=PRIMARY
     )
-    y -= 20
+    y -= 16
 
     # Summary
     for line in resume.get("summary", []):
-        y = draw_text(c, line, TEXT_X, y, RIGHT_MARGIN - TEXT_X)
+        y = draw_text(c, line, LEFT_MARGIN, y, RIGHT_MARGIN - LEFT_MARGIN)
         y -= 4
 
     y -= 16
@@ -85,68 +151,140 @@ def render_resume_from_state(state):
     # Career Summary
     career = resume["sections"].get("Career Summary", [])
     if career:
-        y = draw_text(c, "Career Summary", SECTION_X, y, RIGHT_MARGIN - SECTION_X, size=12, bold=True)
-        y -= 8
-
+        y = section_title(c, "Career Summary", y)
         for point in career:
             y = draw_bullet(c, point, y)
             y -= 4
 
-        y -= 16
-
-    # Skillset
+    y -= 10
     skills = resume["sections"].get("Skillset", {})
     if skills:
-        y = draw_text(c, "Skillset", SECTION_X, y, RIGHT_MARGIN - SECTION_X, size=12, bold=True)
-        y -= 8
+        y = section_title(c, "Skillset", y)
 
         for label, items in skills.items():
-            y = draw_text(c, f"{label}:", TEXT_X, y, RIGHT_MARGIN - TEXT_X, bold=True)
-            y = draw_text(c, ", ".join(items), TEXT_X, y, RIGHT_MARGIN - TEXT_X)
+            # Label
+            y = draw_text(
+                c,
+                f"{label}:",
+                LEFT_MARGIN,
+                y,
+                RIGHT_MARGIN - LEFT_MARGIN,
+                bold=True,
+                color=PRIMARY
+            )
+
+            # Values (indented, wrapped safely)
+            y = draw_text(
+                c,
+                ", ".join(items),
+                LEFT_MARGIN + 20,
+                y,
+                RIGHT_MARGIN - LEFT_MARGIN - 20
+            )
+
             y -= 6
 
-        y -= 10
+    y -= 10
 
     # Projects
     projects = resume["sections"].get("Project Showcase", [])
     if projects:
-        y = draw_text(c, "Project Showcase", SECTION_X, y, RIGHT_MARGIN - SECTION_X, size=12, bold=True)
-        y -= 8
-
+        y = section_title(c, "Project Showcase", y)
         for project in projects:
             y = draw_text(
                 c,
-                f"Project Name: {project['title']}",
-                TEXT_X,
+                project["title"],
+                LEFT_MARGIN,
                 y,
-                RIGHT_MARGIN - TEXT_X,
-                bold=True
+                RIGHT_MARGIN - LEFT_MARGIN,
+                bold=True,
+                color=PRIMARY
             )
-
             y = draw_text(
                 c,
-                f"Technologies/Libraries: {', '.join(project['technologies'])}",
-                TEXT_X,
+                "Technologies: " + ", ".join(project["technologies"]),
+                LEFT_MARGIN,
                 y,
-                RIGHT_MARGIN - TEXT_X
+                RIGHT_MARGIN - LEFT_MARGIN,
+                color=TEXT
             )
-            y -= 4
-
             for p in project["points"]:
                 y = draw_bullet(c, p, y)
-                y -= 2
-
-            y -= 10
+            y -= 8
 
     # Education
     education = resume["sections"].get("Education", [])
     if education:
-        y = draw_text(c, "Education", SECTION_X, y, RIGHT_MARGIN - SECTION_X, size=12, bold=True)
-        y -= 8
-
+        y = section_title(c, "Education", y)
         for edu in education:
             y = draw_bullet(c, edu, y)
-            y -= 4
 
     c.save()
-    print("PDF generated:", output_path)
+    print("PDF generated successfully")
+
+
+# ---------------- SAMPLE STATE ----------------
+
+state = {
+    "resume": {
+        "name": "Shetty Gaurav Jagadeesha",
+        "summary": [
+            "Backend-focused full stack developer with strong fundamentals in system design and distributed architectures.",
+            "Hands-on experience building scalable, production-grade systems and agentic AI workflows.",
+            "Comfortable working across backend, infrastructure, and AI-driven automation pipelines."
+        ],
+        "sections": {
+            "Career Summary": [
+                "7+ years of experience in backend and distributed systems development",
+                "Designed and scaled services handling millions of users and high-throughput workloads",
+                "Migrated monolithic architectures to microservices for improved scalability and maintainability",
+                "Built fault-tolerant APIs with proper logging, monitoring, and alerting",
+                "Worked extensively with agent-based architectures, LangGraph, and LLM-driven systems",
+                "Collaborated closely with frontend, DevOps, and product teams to deliver end-to-end features"
+            ],
+            "Skillset": {
+                "Languages": [
+                    "Python", "JavaScript", "Go", "TypeScript", "SQL"
+                ],
+                "Backend": [
+                    "Node.js", "FastAPI", "Express", "REST APIs", "GraphQL"
+                ],
+                "Databases": [
+                    "PostgreSQL", "MongoDB", "Redis", "Database Indexing", "Query Optimization"
+                ],
+                "Infrastructure & Tools": [
+                    "Docker", "Git", "CI/CD Pipelines", "Linux", "Cloud Deployments"
+                ]
+            },
+            "Project Showcase": [
+                {
+                    "title": "AI Resume Standardizer",
+                    "technologies": ["LangGraph", "Python", "LLMs", "ReportLab"],
+                    "points": [
+                        "Designed an agentic pipeline to ingest, parse, validate, and normalize resumes from multiple formats",
+                        "Implemented deterministic PDF rendering using ReportLab with consistent layouts",
+                        "Supported schema validation and automated content cleanup using LLM-assisted parsing",
+                        "Enabled batch processing of resumes with local folder ingestion and output"
+                    ]
+                },
+                {
+                    "title": "AI-Powered Interview Bot",
+                    "technologies": ["Node.js", "React", "LLMs", "WebSockets"],
+                    "points": [
+                        "Built an AI bot capable of conducting technical interviews through structured conversations",
+                        "Generated dynamic interview questions based on candidate responses",
+                        "Integrated real-time code editor and evaluation workflows",
+                        "Focused on backend scalability and conversation orchestration"
+                    ]
+                }
+            ],
+            "Education": [
+                "Bachelor of Engineering in Software Engineering – VTU Belagavi",
+                "Relevant Coursework: Data Structures, Operating Systems, Databases, Software Engineering"
+            ]
+        }
+    }
+}
+
+# ---------------- RUN ----------------
+

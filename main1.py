@@ -5,70 +5,75 @@ from reportlab.lib.utils import ImageReader
 from pypdf import PdfReader, PdfWriter
 import os
 
-def create_image_watermark(image_path, opacity=0.3, scale=0.3):
-    """
-    Creates a one-page PDF with a centered, semi-transparent image watermark.
-    Returns: BytesIO buffer of the watermark PDF.
-    """
+# ---------------- WATERMARK CREATOR ----------------
+
+def create_image_watermark(image_path, opacity=0.025, scale=3.0):
     buffer = BytesIO()
     c = canvas.Canvas(buffer, pagesize=letter)
     width, height = letter
 
-    # Load image
     img = ImageReader(image_path)
-    img_width, img_height = img.getSize()
+    img_w, img_h = img.getSize()
 
-    # Scale image
-    new_width = img_width * scale
-    new_height = img_height * scale
+    new_w = img_w * scale
+    new_h = img_h * scale
 
-    # Position: center of page
-    x = (width - new_width) / 2
-    y = (height - new_height) / 2
+    x = (width - new_w) / 2
+    y = (height - new_h) / 2
 
-    # Set opacity (ReportLab uses alpha via `setFillColor` trick or direct graphics state)
     c.saveState()
-    c.setFillColorRGB(1, 1, 1, alpha=0)  # dummy
-    c.setFillAlpha(opacity)  # This controls transparency
-    c.drawImage(img, x, y, width=new_width, height=new_height, mask='auto')
+    c.setFillAlpha(opacity)
+    c.drawImage(img, x, y, width=new_w, height=new_h, mask="auto")
     c.restoreState()
 
     c.save()
     buffer.seek(0)
     return buffer
 
-def add_image_watermark_to_pdf(input_path, image_path, output_path=None, opacity=0.3, scale=0.3):
-    """
-    Adds an image watermark to all pages of a PDF.
-    If output_path is None or empty, auto-generates one.
-    """
-    if not output_path or output_path.strip() == "":
-        name, ext = os.path.splitext(input_path)
-        output_path = f"{name}_watermarked{ext}"
+# ---------------- APPLY WATERMARK TO SINGLE PDF ----------------
 
-    reader = PdfReader(input_path)
+def add_image_watermark_to_pdf_inplace(pdf_path, image_path, opacity=0.25, scale=3.0):
+    print(f"[INFO] Watermarking: {pdf_path}")
+
+    reader = PdfReader(pdf_path)
     writer = PdfWriter()
 
-    # Generate watermark PDF with image
-    watermark_buffer = create_image_watermark(image_path, opacity=opacity, scale=scale)
+    watermark_buffer = create_image_watermark(image_path, opacity, scale)
     watermark_pdf = PdfReader(watermark_buffer)
+    watermark_page = watermark_pdf.pages[0]
 
-    # Merge onto every page
     for page in reader.pages:
-        page.merge_page(watermark_pdf.pages[0])
+        page.merge_page(watermark_page)
         writer.add_page(page)
 
-    with open(output_path, "wb") as f:
+    # overwrite same file
+    with open(pdf_path, "wb") as f:
         writer.write(f)
 
-    print(f"Watermarked PDF saved to: {output_path}")
+    print(f"[SUCCESS] Updated: {pdf_path}")
 
+# ---------------- PROCESS FOLDER ----------------
 
-add_image_watermark_to_pdf(
-    input_path="Resume/OutputResume.pdf",
-    image_path="Resume/logo.jpg",                 
-    output_path="",                        
-    opacity=0.25,                          
-    scale=3.0                             
+def watermark_folder(folder_path, image_path, opacity=0.25, scale=3.0):
+    print(f"[INFO] Scanning folder: {folder_path}")
+
+    for file in os.listdir(folder_path):
+        if file.lower().endswith(".pdf"):
+            pdf_path = os.path.join(folder_path, file)
+            add_image_watermark_to_pdf_inplace(
+                pdf_path,
+                image_path,
+                opacity,
+                scale
+            )
+
+    print("[DONE] All PDFs watermarked")
+
+# ---------------- RUN ----------------
+
+watermark_folder(
+    folder_path="OutputFolder",                 # folder containing PDFs
+    image_path="refernce/logoBlack.png", # watermark image
+    opacity=0.25,
+    scale=0.3
 )
-

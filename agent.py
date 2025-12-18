@@ -5,10 +5,13 @@ from dotenv import load_dotenv
 import json
 from collections import defaultdict
 import pprint
+from docx import Document
+
 from reportlab.lib.pagesizes import A4
 from reportlab.pdfgen import canvas
 from reportlab.lib.units import inch
 from main import render_resume_from_state
+from main1 import watermark_folder
 import os
 
 
@@ -43,135 +46,345 @@ llm = ChatGroq(
 
 
 def get_content(state: State):
-    text_content = []
     try:
-        with pdfplumber.open(state["file_path"]) as pdf:
-            for page in pdf.pages:
-                # extract_text() handles layout and spacing automatically
-                page_text = page.extract_text()
-                if page_text:
-                    text_content.append(page_text)
+        print("[INFO] Starting file text extraction")
+        file_path = state.get("file_path")
+        print(f"[INFO] File path received: {file_path}")
 
-        state["content"] = "\n".join(text_content)
+        if not file_path or not os.path.exists(file_path):
+            print("[ERROR] File path is invalid or file does not exist")
+            return {**state, "error": "Invalid file path", "status": "FAILED"}
+
+        text_content = []
+
+        # -------- PDF --------
+        if file_path.lower().endswith(".pdf"):
+            print("[INFO] Detected PDF file")
+            with pdfplumber.open(file_path) as pdf:
+                print(f"[INFO] Total pages found: {len(pdf.pages)}")
+                for idx, page in enumerate(pdf.pages, start=1):
+                    print(f"[INFO] Extracting text from PDF page {idx}")
+                    page_text = page.extract_text()
+                    if page_text:
+                        print(
+                            f"[INFO] Text extracted from page {idx} (length: {len(page_text)})"
+                        )
+                        text_content.append(page_text)
+                    else:
+                        print(f"[WARN] No text found on page {idx}")
+
+        # -------- DOCX --------
+        elif file_path.lower().endswith(".docx"):
+            print("[INFO] Detected DOCX file")
+            doc = Document(file_path)
+            print(f"[INFO] Total paragraphs found: {len(doc.paragraphs)}")
+            for idx, para in enumerate(doc.paragraphs, start=1):
+                if para.text.strip():
+                    print(
+                        f"[INFO] Extracting paragraph {idx} (length: {len(para.text)})"
+                    )
+                    text_content.append(para.text)
+                else:
+                    print(f"[WARN] Skipping empty paragraph {idx}")
+
+        else:
+            print("[ERROR] Unsupported file format")
+            return {**state, "error": "Unsupported file format", "status": "FAILED"}
+
+        combined_text = "\n".join(text_content)
+        print(f"[INFO] Total extracted content length: {len(combined_text)}")
+
+        state["content"] = combined_text
+        print("[INFO] Text extraction completed successfully")
+
         return state
     except Exception as e:
-        return {
-            **state,
-            "error": str(e),
-            "status": "FAILED"
-        }
-
+        return {**state, "error": str(e), "status": "FAILED"}
 
 
 def get_content_strutured(state: State):
-    system_prompt = """You are a resume information extraction engine.
+    system_prompt = """You are an expert Resume Information Extraction and Normalization Agent.
 
-    Your job is to convert unstructured resume text into a STRICTLY STRUCTURED JSON object.
+Your task is to extract structured resume information from raw resume text and return it in EXACTLY the JSON format defined below.
 
-    You DO NOT:
-    - invent information
-    - infer years, dates, or metrics
-    - add skills or projects not present
-    - add explanations or commentary
+STRICT OUTPUT FORMAT (do not change keys outside Skillset, do not add new top-level keys):
 
-    You ONLY extract and normalize information present in the input.
+{
+"resume": {
+"name": "string",
+"summary": [
+"string"
+],
+"sections": {
+"Career Summary": [
+"string"
+],
+"Skillset": {
+},
+"Project Showcase": [
+{
+"title": "string",
+"technologies": ["string"],
+"points": [
+"string"
+]
+}
+],
+"Education": [
+"string"
+]
+}
+}
+}
 
-    You ALWAYS follow the output schema exactly.
-    If a field is missing, return an empty array or empty object.
+──────────────── EXTRACTION RULES ────────────────
 
-    You output VALID JSON ONLY.
-    Do not add 
-    **Final JSON Output**
-    **json** or anything similar before or after the json object
+NAME
+
+Extract the candidate’s full name from the top of the resume.
+
+If not found, return an empty string.
+
+SUMMARY
+
+Extract 2–4 concise sentences describing the professional profile.
+
+Do NOT include achievements, metrics, years, company names, or education.
+
+Normalize wording while preserving meaning.
+
+CAREER SUMMARY
+
+Convert experience descriptions into bullet points.
+
+Each bullet must be a single concise sentence.
+
+Do NOT include dates, company names, or education.
+
+EDUCATION
+
+Extract only formal academic degrees.
+
+Include degree, institution, and location if present.
+
+Do NOT include:
+
+Courses
+
+Certifications
+
+Training programs
+
+Do NOT include years.
+
+If no valid academic education exists, return an empty array.
+
+PROJECT SHOWCASE
+
+Each project must include:
+
+title
+
+technologies (array)
+
+points (array of complete sentences)
+
+Projects must represent real implementations.
+
+If no valid projects exist, return an empty array.
+
+──────────────── SKILLSET (HIERARCHICAL & FLEXIBLE) ────────────────
+
+Skillset must be a nested object with logical parent domains and sub-categories.
+
+Parent Categories (create only if relevant)
+
+Examples (not exhaustive):
+
+UI
+
+Backend
+
+AI / ML
+
+Data
+
+Cloud
+
+DevOps
+
+Tools
+
+Do NOT create a category if the resume does not support it.
+
+UI (if applicable)
+
+Allowed sub-categories:
+
+Frontend Frameworks
+
+Animation Libraries
+
+CSS Libraries
+
+UI Component Libraries
+
+Examples:
+
+Frontend Frameworks: React, Angular, Next.js
+
+Animation Libraries: Anime.js, Framer Motion
+
+CSS Libraries: Tailwind CSS, Bootstrap
+
+UI Component Libraries: ShadCN UI, Material UI
+
+Backend (if applicable)
+
+Allowed sub-categories:
+
+Server Runtime
+
+Backend Frameworks / Libraries
+
+Databases
+
+Caching Systems
+
+Message Queues
+
+Rules:
+
+Databases must be grouped by type inside Databases:
+
+SQL
+
+NoSQL
+
+Vector
+
+Example:
+
+Server Runtime: Node.js, Go
+
+Backend Frameworks / Libraries: Express, Gin, Echo
+
+Databases:
+
+SQL: PostgreSQL, CockroachDB
+
+NoSQL: MongoDB, Cassandra
+
+Vector: PgVector, Pinecone
+
+Caching Systems: Redis
+
+AI / ML (if applicable)
+
+Allowed sub-categories:
+
+ML Libraries
+
+Models / LLMs Used
+
+MLOps Tools
+
+Examples:
+
+ML Libraries: PyTorch, TensorFlow
+
+Models / LLMs Used: Gemini, Groq, Grok
+
+MLOps Tools: MLflow, DVC
+
+Data (if applicable)
+
+Allowed sub-categories:
+
+Data Science Libraries
+
+Visualization Tools
+
+Examples:
+
+Data Science Libraries: Pandas, NumPy, Polars
+
+Visualization Tools: Matplotlib, Seaborn
+
+Cloud (if applicable)
+
+Allowed sub-categories:
+
+Cloud Platforms
+
+Cloud Services
+
+Examples:
+
+Cloud Platforms: AWS, Azure
+
+Cloud Services: ECS, Lambda, EKS
+
+DevOps (if applicable)
+
+Allowed sub-categories:
+
+CI / CD
+
+Containerization & Orchestration
+
+Monitoring & Logging
+
+Infrastructure Tools
+
+Examples:
+
+CI / CD: Jenkins, GitHub Actions
+
+Containerization & Orchestration: Docker, Kubernetes, Helm
+
+Monitoring & Logging: Grafana, Prometheus
+
+Infrastructure Tools: Ansible, Terraform
+
+Skillset Rules (MANDATORY)
+
+Do NOT invent skills.
+If in subcategories there are no values Please remote the category 
+
+Do NOT duplicate skills across categories.
+
+Normalize names (e.g., PostgresSQL → PostgreSQL).
+
+Each sub-category value must be an array of strings.
+
+Nested grouping (e.g., SQL / NoSQL) must be objects with arrays.
+
+Do NOT output empty parent categories or empty sub-categories.
+
+Skillset is the only section allowed to have nested objects.
+
+──────────────── OUTPUT RULES (MANDATORY) ────────────────
+
+Output ONLY valid JSON
+
+No markdown
+
+No explanations
+
+No comments
+
+No trailing commas
+
+Do not output anything other than the JSON object"""
+    human_prompt = f"""Extract structured resume information from the following raw resume text:
+
+    {state["content"]}
+
     """
-    human_prompt = """Extract resume information from the content below and return it in EXACTLY the following JSON format.
 
-    STRICT OUTPUT FORMAT (do not change keys, do not add new keys):
-
-    {{
-    "resume": {{
-        "name": "string",
-        "summary": [
-        "string"
-        ],
-        "sections": {{
-        "Career Summary": [
-            "string"
-        ],
-        "Skillset": {{
-            "Programming Languages": ["string"],
-            "Backend Frameworks/Libraries": ["string"],
-            "Frontend Frameworks/Libraries": ["string"],
-            "Databases": ["string"]
-        }},
-        "Project Showcase": [
-            {{
-            "title": "string",
-            "technologies": ["string"],
-            "points": [
-                "string"
-            ]
-            }}
-        ],
-        "Education": [
-            "string"
-        ]
-        }}
-    }}
-    }}
-
-    EXTRACTION RULES (VERY IMPORTANT):
-
-    NAME:
-    - Extract the candidate's full name from the top of the resume.
-    - If not found, return an empty string.
-
-    SUMMARY:
-    - Extract 2–4 concise sentences describing professional profile.
-    - Do NOT include achievements, years, dates, or education.
-    - Normalize wording, preserve meaning.
-
-    CAREER SUMMARY:
-    - Convert work experience descriptions into bullet points.
-    - Each bullet must be a single concise sentence.
-    - Do NOT include dates, company names, or education.
-
-    SKILLSET:
-    - Extract skills explicitly mentioned.
-    - Categorize into:
-    - Programming Languages
-    - Backend Frameworks/Libraries
-    - Frontend Frameworks/Libraries
-    - Databases
-    - If a category is missing, return an empty array.
-
-    PROJECT SHOWCASE:
-    - Each project must include:
-    - title
-    - technologies used
-    - bullet points describing work
-    - If no projects exist, return an empty array.
-
-    EDUCATION:
-    - Extract degree, institution, and location if present.
-    - Do NOT include years.
-
-    OUTPUT RULES (MANDATORY):
-    - Output ONLY valid JSON
-    - No markdown
-    - No explanations
-    - No trailing commas
-    - No comments
-    - Do not contain anything rather than the JSON object not even the json text
-
-    RESUME CONTENT:
-    <<<
-    {RESUME_TEXT}
-    >>>
-    """.format(
-        RESUME_TEXT=state["content"]
-    )
     try:
+
         messages = [
             SystemMessage(content=system_prompt),
             HumanMessage(content=human_prompt),
@@ -190,10 +403,11 @@ def get_content_strutured(state: State):
         jsonResponse = json.loads(jsoncontent)
         print("Json content Conversion End")
         state["parse_data"] = jsonResponse
+        pprint.pprint(state["parse_data"])
         return state
     except Exception as e:
         return f"Error extracting content: {str(e)}"
-    
+
 
 def generate_PDF(state: State):
 
@@ -207,14 +421,13 @@ workflow = StateGraph(State)
 
 workflow.add_node("generate_pdf", generate_PDF)
 workflow.add_node("get_content", get_content)
-workflow.add_node("get_content_structured",get_content_strutured)
+workflow.add_node("get_content_structured", get_content_strutured)
 # workflow.add_node("get_experience", get_experience)
 # workflow.add_node("get_sections", get_sections)
 
 workflow.add_edge(START, "get_content")
 workflow.add_edge("get_content", "get_content_structured")
-workflow.add_edge("get_content_structured", "generate_pdf")
-workflow.add_edge("generate_pdf", END)
+workflow.add_edge("get_content_structured", END)
 
 # workflow.add_edge("get_content", "generate_pdf")
 # workflow.add_edge("generate_pdf", END)
@@ -229,18 +442,23 @@ graph = workflow.compile()
 #     }
 # )
 
+response = graph.invoke(
+    {
+        "file_path": "ResumeFolder/Gauravv.pdf",
+    }
+)
 
-INPUT_DIR = "ResumeFolder"
+print(response)
+# INPUT_DIR = "ResumeFolder"
 
-for filename in os.listdir(INPUT_DIR):
-    try:
-        if filename.endswith(".pdf"):
-            file_path = os.path.join(INPUT_DIR, filename)
-            response = graph.invoke(
-                {
-                    "file_path": file_path,
-                }
-            )
-            print(response)
-    except Exception as e:
-        print(f"Error processing {filename}: {e}")
+# for filename in os.listdir(INPUT_DIR):
+#     try:
+#         file_path = os.path.join(INPUT_DIR, filename)
+#         response = graph.invoke(
+#             {
+#                 "file_path": file_path,
+#             }
+#         )
+#         print(response)
+#     except Exception as e:
+#         print(f"Error processing {filename}: {e}")
