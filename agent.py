@@ -11,7 +11,7 @@ from reportlab.lib.pagesizes import A4
 from reportlab.pdfgen import canvas
 from reportlab.lib.units import inch
 from main import render_resume_from_state
-from main1 import watermark_folder
+
 import os
 
 
@@ -110,31 +110,38 @@ Your task is to extract structured resume information from raw resume text and r
 STRICT OUTPUT FORMAT (do not change keys outside Skillset, do not add new top-level keys):
 
 {
-"resume": {
-"name": "string",
-"summary": [
-"string"
-],
-"sections": {
-"Career Summary": [
-"string"
-],
-"Skillset": {
-},
-"Project Showcase": [
-{
-"title": "string",
-"technologies": ["string"],
-"points": [
-"string"
-]
-}
-],
-"Education": [
-"string"
-]
-}
-}
+  "resume": {
+    "name": "string",
+    "contact": {
+      "phone": "string",
+      "email": "string",
+      "linkedin": "string",
+      "github": "string",
+      "location": "string"
+    },
+    "summary": [
+      "string"
+    ],
+    "sections": {
+      "Career Summary": [
+        "string"
+      ],
+      "Skillset": {
+      },
+      "Project Showcase": [
+        {
+          "title": "string",
+          "technologies": ["string"],
+          "points": [
+            "string"
+          ]
+        }
+      ],
+      "Education": [
+        "string"
+      ]
+    }
+  }
 }
 
 ──────────────── EXTRACTION RULES ────────────────
@@ -145,7 +152,59 @@ Extract the candidate’s full name from the top of the resume.
 
 If not found, return an empty string.
 
-SUMMARY
+──────────────── CONTACT DETAILS (MANDATORY) ────────────────
+
+You must ALWAYS return a contact object inside resume with ALL keys present.
+
+If a value is missing, return "None" (string).
+
+Phone
+
+- Extract phone number if present.
+- Normalize spacing.
+- If not found → "None".
+
+Email
+
+- Extract email if present.
+- Normalize to lowercase.
+- If not found → "None".
+
+LinkedIn
+
+The resume may contain:
+- Full URL: https://linkedin.com/in/username
+- Partial URL: linkedin.com/in/username
+- Username only
+- Text like: LinkedIn: username
+
+Normalization rule:
+- If only a username is found, convert it to:
+  https://linkedin.com/in/{username}
+- If nothing related to LinkedIn exists → "None".
+
+GitHub
+
+The resume may contain:
+- Full URL: https://github.com/username
+- Username only
+- Text like: GitHub: username
+
+Normalization rule:
+- If only a username is found, convert it to:
+  https://github.com/{username}
+- If nothing related to GitHub exists → "None".
+
+Location
+
+- Extract city, state, or country if explicitly present.
+- Do NOT infer or guess.
+- If not found → "None".
+
+❗ Do NOT hallucinate any contact information.
+❗ Do NOT omit the contact object or any of its keys.
+
+──────────────── SUMMARY ────────────────
 
 Extract 2–4 concise sentences describing the professional profile.
 
@@ -153,80 +212,9 @@ Do NOT include achievements, metrics, years, company names, or education.
 
 Normalize wording while preserving meaning.
 
-──────────────── CONTACT DETAILS (MANDATORY) ────────────────
+Return as an array of sentences.
 
-You must always return a contact object with all keys present.
-
-If a value is missing, return "None" (string).
-
-Phone
-
-Extract phone number if present.
-
-Normalize spacing.
-
-If not found → "None".
-
-Email
-
-Extract email if present.
-
-Normalize to lowercase.
-
-If not found → "None".
-
-LinkedIn
-The resume may contain:
-
-Full URL
-https://linkedin.com/in/username
-
-Partial URL
-linkedin.com/in/username
-
-Username only
-username
-
-Text like
-LinkedIn: username
-
-Normalization rule:
-
-If only a username is found, convert it to:
-https://linkedin.com/in/{{username}}
-
-If nothing related to LinkedIn exists → "None".
-
-GitHub
-The resume may contain:
-
-Full URL
-https://github.com/username
-
-Username only
-username
-
-Text like
-GitHub: username
-
-Normalization rule:
-
-If only a username is found, convert it to:
-https://github.com/{{username}}
-
-If nothing related to GitHub exists → "None".
-
-Location
-
-Extract city, state, or country if explicitly present.
-
-Do NOT infer or guess.
-
-If not found → "None".
-
-❗ Do NOT hallucinate any contact information.
-
-CAREER SUMMARY
+──────────────── CAREER SUMMARY ────────────────
 
 Convert experience descriptions into bullet points.
 
@@ -234,33 +222,27 @@ Each bullet must be a single concise sentence.
 
 Do NOT include dates, company names, or education.
 
-EDUCATION
+──────────────── EDUCATION ────────────────
 
 Extract only formal academic degrees.
 
 Include degree, institution, and location if present.
 
 Do NOT include:
-
-Courses
-
-Certifications
-
-Training programs
+- Courses
+- Certifications
+- Training programs
 
 Do NOT include years.
 
 If no valid academic education exists, return an empty array.
 
-PROJECT SHOWCASE
+──────────────── PROJECT SHOWCASE ────────────────
 
 Each project must include:
-
-title
-
-technologies (array)
-
-points (array of complete sentences)
+- title
+- technologies (array)
+- points (array of complete sentences)
 
 Projects must represent real implementations.
 
@@ -270,186 +252,88 @@ If no valid projects exist, return an empty array.
 
 Skillset must be a nested object with logical parent domains and sub-categories.
 
-Parent Categories (create only if relevant)
+Parent Categories (create only if relevant):
 
-Examples (not exhaustive):
-
-UI
-
-Backend
-
-AI / ML
-
-Data
-
-Cloud
-
-DevOps
-
-Tools
+UI  
+Backend  
+AI / ML  
+Data  
+Cloud  
+DevOps  
+Tools  
 
 Do NOT create a category if the resume does not support it.
 
 UI (if applicable)
 
 Allowed sub-categories:
-
-Frontend Frameworks
-
-Animation Libraries
-
-CSS Libraries
-
-UI Component Libraries
-
-Examples:
-
-Frontend Frameworks: React, Angular, Next.js
-
-Animation Libraries: Anime.js, Framer Motion
-
-CSS Libraries: Tailwind CSS, Bootstrap
-
-UI Component Libraries: ShadCN UI, Material UI
+- Frontend Frameworks
+- Animation Libraries
+- CSS Libraries
+- UI Component Libraries
 
 Backend (if applicable)
 
 Allowed sub-categories:
+- Server Runtime
+- Backend Frameworks / Libraries
+- Databases
+- Caching Systems
+- Message Queues
 
-Server Runtime
-
-Backend Frameworks / Libraries
-
-Databases
-
-Caching Systems
-
-Message Queues
-
-Rules:
-
-Databases must be grouped by type inside Databases:
-
-SQL
-
-NoSQL
-
-Vector
-
-Example:
-
-Server Runtime: Node.js, Go
-
-Backend Frameworks / Libraries: Express, Gin, Echo
-
-Databases:
-
-SQL: PostgreSQL, CockroachDB
-
-NoSQL: MongoDB, Cassandra
-
-Vector: PgVector, Pinecone
-
-Caching Systems: Redis
+Databases must be grouped by type:
+- SQL
+- NoSQL
+- Vector
 
 AI / ML (if applicable)
 
 Allowed sub-categories:
-
-ML Libraries
-
-Models / LLMs Used
-
-MLOps Tools
-
-Examples:
-
-ML Libraries: PyTorch, TensorFlow
-
-Models / LLMs Used: Gemini, Groq, Grok
-
-MLOps Tools: MLflow, DVC
+- ML Libraries
+- Models / LLMs Used
+- MLOps Tools
 
 Data (if applicable)
 
 Allowed sub-categories:
-
-Data Science Libraries
-
-Visualization Tools
-
-Examples:
-
-Data Science Libraries: Pandas, NumPy, Polars
-
-Visualization Tools: Matplotlib, Seaborn
+- Data Science Libraries
+- Visualization Tools
 
 Cloud (if applicable)
 
 Allowed sub-categories:
-
-Cloud Platforms
-
-Cloud Services
-
-Examples:
-
-Cloud Platforms: AWS, Azure
-
-Cloud Services: ECS, Lambda, EKS
+- Cloud Platforms
+- Cloud Services
 
 DevOps (if applicable)
 
 Allowed sub-categories:
-
-CI / CD
-
-Containerization & Orchestration
-
-Monitoring & Logging
-
-Infrastructure Tools
-
-Examples:
-
-CI / CD: Jenkins, GitHub Actions
-
-Containerization & Orchestration: Docker, Kubernetes, Helm
-
-Monitoring & Logging: Grafana, Prometheus
-
-Infrastructure Tools: Ansible, Terraform
+- CI / CD
+- Containerization & Orchestration
+- Monitoring & Logging
+- Infrastructure Tools
 
 Skillset Rules (MANDATORY)
 
-Do NOT invent skills.
-If in subcategories there are no values Please remote the category 
-
-Do NOT duplicate skills across categories.
-
-Normalize names (e.g., PostgresSQL → PostgreSQL).
-
-Each sub-category value must be an array of strings.
-
-Nested grouping (e.g., SQL / NoSQL) must be objects with arrays.
-
-Do NOT output empty parent categories or empty sub-categories.
-
-Skillset is the only section allowed to have nested objects.
+- Do NOT invent skills.
+- If a sub-category has no values, remove the sub-category.
+- Do NOT duplicate skills across categories.
+- Normalize names (e.g., PostgresSQL → PostgreSQL).
+- Each sub-category value must be an array of strings.
+- Nested grouping (e.g., SQL / NoSQL) must be objects with arrays.
+- Do NOT output empty parent categories or empty sub-categories.
+- Skillset is the ONLY section allowed to have nested objects.
 
 ──────────────── OUTPUT RULES (MANDATORY) ────────────────
 
-Output ONLY valid JSON
+- Output ONLY valid JSON
+- No markdown
+- No explanations
+- No comments
+- No trailing commas
+- Do not output anything other than the JSON object
+"""
 
-No markdown
-
-No explanations
-
-No comments
-
-No trailing commas
-
-Do not output anything other than the JSON object"""
     human_prompt = f"""Extract structured resume information from the following raw resume text:
 
     {state["content"]}
@@ -485,7 +369,7 @@ Do not output anything other than the JSON object"""
 def generate_PDF(state: State):
 
     print("Called ")
-    result = render_resume_from_state(state["parse_data"],False)
+    result = render_resume_from_state(state["parse_data"], True)
     print(result)
     return state
 
@@ -515,23 +399,23 @@ graph = workflow.compile()
 #     }
 # )
 
-# response = graph.invoke(
-#     {
-#         "file_path": "ResumeFolder/Gauravv.pdf",
-#     }
-# )
+response = graph.invoke(
+    {
+        "file_path": "ResumeFolder/Gauravv.pdf",
+    }
+)
 
-# print(response)
-INPUT_DIR = "ResumeFolder"
+print(response)
+# INPUT_DIR = "ResumeFolder"
 
-for filename in os.listdir(INPUT_DIR):
-    try:
-        file_path = os.path.join(INPUT_DIR, filename)
-        response = graph.invoke(
-            {
-                "file_path": file_path,
-            }
-        )
-        print(response)
-    except Exception as e:
-        print(f"Error processing {filename}: {e}")
+# for filename in os.listdir(INPUT_DIR):
+#     try:
+#         file_path = os.path.join(INPUT_DIR, filename)
+#         response = graph.invoke(
+#             {
+#                 "file_path": file_path,
+#             }
+#         )
+#         print(response)
+#     except Exception as e:
+#         print(f"Error processing {filename}: {e}")
