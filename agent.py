@@ -153,6 +153,79 @@ Do NOT include achievements, metrics, years, company names, or education.
 
 Normalize wording while preserving meaning.
 
+──────────────── CONTACT DETAILS (MANDATORY) ────────────────
+
+You must always return a contact object with all keys present.
+
+If a value is missing, return "None" (string).
+
+Phone
+
+Extract phone number if present.
+
+Normalize spacing.
+
+If not found → "None".
+
+Email
+
+Extract email if present.
+
+Normalize to lowercase.
+
+If not found → "None".
+
+LinkedIn
+The resume may contain:
+
+Full URL
+https://linkedin.com/in/username
+
+Partial URL
+linkedin.com/in/username
+
+Username only
+username
+
+Text like
+LinkedIn: username
+
+Normalization rule:
+
+If only a username is found, convert it to:
+https://linkedin.com/in/{{username}}
+
+If nothing related to LinkedIn exists → "None".
+
+GitHub
+The resume may contain:
+
+Full URL
+https://github.com/username
+
+Username only
+username
+
+Text like
+GitHub: username
+
+Normalization rule:
+
+If only a username is found, convert it to:
+https://github.com/{{username}}
+
+If nothing related to GitHub exists → "None".
+
+Location
+
+Extract city, state, or country if explicitly present.
+
+Do NOT infer or guess.
+
+If not found → "None".
+
+❗ Do NOT hallucinate any contact information.
+
 CAREER SUMMARY
 
 Convert experience descriptions into bullet points.
@@ -412,7 +485,7 @@ Do not output anything other than the JSON object"""
 def generate_PDF(state: State):
 
     print("Called ")
-    result = render_resume_from_state(state["parse_data"])
+    result = render_resume_from_state(state["parse_data"],False)
     print(result)
     return state
 
@@ -427,10 +500,10 @@ workflow.add_node("get_content_structured", get_content_strutured)
 
 workflow.add_edge(START, "get_content")
 workflow.add_edge("get_content", "get_content_structured")
-workflow.add_edge("get_content_structured", END)
+workflow.add_edge("get_content_structured", "generate_pdf")
 
 # workflow.add_edge("get_content", "generate_pdf")
-# workflow.add_edge("generate_pdf", END)
+workflow.add_edge("generate_pdf", END)
 
 
 graph = workflow.compile()
@@ -442,23 +515,23 @@ graph = workflow.compile()
 #     }
 # )
 
-response = graph.invoke(
-    {
-        "file_path": "ResumeFolder/Gauravv.pdf",
-    }
-)
+# response = graph.invoke(
+#     {
+#         "file_path": "ResumeFolder/Gauravv.pdf",
+#     }
+# )
 
-print(response)
-# INPUT_DIR = "ResumeFolder"
+# print(response)
+INPUT_DIR = "ResumeFolder"
 
-# for filename in os.listdir(INPUT_DIR):
-#     try:
-#         file_path = os.path.join(INPUT_DIR, filename)
-#         response = graph.invoke(
-#             {
-#                 "file_path": file_path,
-#             }
-#         )
-#         print(response)
-#     except Exception as e:
-#         print(f"Error processing {filename}: {e}")
+for filename in os.listdir(INPUT_DIR):
+    try:
+        file_path = os.path.join(INPUT_DIR, filename)
+        response = graph.invoke(
+            {
+                "file_path": file_path,
+            }
+        )
+        print(response)
+    except Exception as e:
+        print(f"Error processing {filename}: {e}")
