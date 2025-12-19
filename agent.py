@@ -11,8 +11,10 @@ from reportlab.lib.pagesizes import A4
 from reportlab.pdfgen import canvas
 from reportlab.lib.units import inch
 from main import render_resume_from_state
-from main1 import watermark_folder
 import os
+from markitdown import MarkItDown
+
+
 
 
 from langchain.agents import create_agent
@@ -92,6 +94,7 @@ def get_content(state: State):
             return {**state, "error": "Unsupported file format", "status": "FAILED"}
 
         combined_text = "\n".join(text_content)
+        print(combined_text)
         print(f"[INFO] Total extracted content length: {len(combined_text)}")
 
         state["content"] = combined_text
@@ -101,355 +104,367 @@ def get_content(state: State):
     except Exception as e:
         return {**state, "error": str(e), "status": "FAILED"}
 
+def get_content_markdown(state:State):
+    file_path = state.get("file_path")
+    md = MarkItDown(enable_plugins=False) # Set to True to enable plugins
+    result = md.convert(file_path)
+    print("Markdown content started---------------------------------------")
+    print(result.text_content)
+    state["content"] = result.text_content
+    print("Markdown content ended---------------------------------------")
+    return state
 
+    
 def get_content_strutured(state: State):
     system_prompt = """You are an expert Resume Information Extraction and Normalization Agent.
 
-Your task is to extract structured resume information from raw resume text and return it in EXACTLY the JSON format defined below.
+    Your task is to extract structured resume information from raw resume text and return it in EXACTLY the JSON format defined below.
 
-STRICT OUTPUT FORMAT (do not change keys outside Skillset, do not add new top-level keys):
+    STRICT OUTPUT FORMAT (do not change keys outside Skillset, do not add new top-level keys):
 
-{
-"resume": {
-"name": "string",
-"summary": [
-"string"
-],
-"sections": {
-"Career Summary": [
-"string"
-],
-"Skillset": {
-},
-"Project Showcase": [
-{
-"title": "string",
-"technologies": ["string"],
-"points": [
-"string"
-]
-}
-],
-"Education": [
-"string"
-]
-}
-}
-}
+    {
+    "resume": {
+    "name": "string",
+    "summary": [
+    "string"
+    ],
+    "sections": {
+    "Career Summary": [
+    "string"
+    ],
+    "Skillset": {
+    },
+    "Project Showcase": [
+    {
+    "title": "string",
+    "technologies": ["string"],
+    "points": [
+    "string"
+    ]
+    }
+    ],
+    "Education": [
+    "string"
+    ]
+    }
+    }
+    }
 
-──────────────── EXTRACTION RULES ────────────────
+    ──────────────── EXTRACTION RULES ────────────────
 
-NAME
+    NAME
 
-Extract the candidate’s full name from the top of the resume.
+    Extract the candidate’s full name from the top of the resume.
 
-If not found, return an empty string.
+    If not found, return an empty string.
 
-SUMMARY
+    SUMMARY
 
-Extract 2–4 concise sentences describing the professional profile.
+    Extract 2–4 concise sentences describing the professional profile.
 
-Do NOT include achievements, metrics, years, company names, or education.
+    Do NOT include achievements, metrics, years, company names, or education.
 
-Normalize wording while preserving meaning.
+    Normalize wording while preserving meaning.
 
-──────────────── CONTACT DETAILS (MANDATORY) ────────────────
+    ──────────────── CONTACT DETAILS (MANDATORY) ────────────────
 
-You must always return a contact object with all keys present.
+    You must always return a contact object with all keys present.
 
-If a value is missing, return "None" (string).
+    If a value is missing, return "None" (string).
 
-Phone
+    Phone
 
-Extract phone number if present.
+    Extract phone number if present.
 
-Normalize spacing.
+    Normalize spacing.
 
-If not found → "None".
+    If not found → "None".
 
-Email
+    Email
 
-Extract email if present.
+    Extract email if present.
 
-Normalize to lowercase.
+    Normalize to lowercase.
 
-If not found → "None".
+    If not found → "None".
 
-LinkedIn
-The resume may contain:
+    LinkedIn
+    The resume may contain:
 
-Full URL
-https://linkedin.com/in/username
+    Full URL
+    https://linkedin.com/in/username
 
-Partial URL
-linkedin.com/in/username
+    Partial URL
+    linkedin.com/in/username
 
-Username only
-username
+    Username only
+    username
 
-Text like
-LinkedIn: username
+    Text like
+    LinkedIn: username
 
-Normalization rule:
+    Normalization rule:
 
-If only a username is found, convert it to:
-https://linkedin.com/in/{{username}}
+    If only a username is found, convert it to:
+    https://linkedin.com/in/{{username}}
 
-If nothing related to LinkedIn exists → "None".
+    If nothing related to LinkedIn exists → "None".
 
-GitHub
-The resume may contain:
+    GitHub
+    The resume may contain:
 
-Full URL
-https://github.com/username
+    Full URL
+    https://github.com/username
 
-Username only
-username
+    Username only
+    username
 
-Text like
-GitHub: username
+    Text like
+    GitHub: username
 
-Normalization rule:
+    Normalization rule:
 
-If only a username is found, convert it to:
-https://github.com/{{username}}
+    If only a username is found, convert it to:
+    https://github.com/{{username}}
 
-If nothing related to GitHub exists → "None".
+    If nothing related to GitHub exists → "None".
 
-Location
+    Location
 
-Extract city, state, or country if explicitly present.
+    Extract city, state, or country if explicitly present.
 
-Do NOT infer or guess.
+    Do NOT infer or guess.
 
-If not found → "None".
+    If not found → "None".
 
-❗ Do NOT hallucinate any contact information.
+    ❗ Do NOT hallucinate any contact information.
 
-CAREER SUMMARY
+    CAREER SUMMARY
 
-Convert experience descriptions into bullet points.
+    Convert experience descriptions into bullet points.
 
-Each bullet must be a single concise sentence.
+    Each bullet must be a single concise sentence.
 
-Do NOT include dates, company names, or education.
+    Do NOT include dates, company names, or education.
 
-EDUCATION
+    EDUCATION
 
-Extract only formal academic degrees.
+    Extract only formal academic degrees.
 
-Include degree, institution, and location if present.
+    Include degree, institution, and location if present.
 
-Do NOT include:
+    Do NOT include:
 
-Courses
+    Courses
 
-Certifications
+    Certifications
 
-Training programs
+    Training programs
 
-Do NOT include years.
+    Do NOT include years.
 
-If no valid academic education exists, return an empty array.
+    If no valid academic education exists, return an empty array.
 
-PROJECT SHOWCASE
+    PROJECT SHOWCASE
 
-Each project must include:
+    Each project must include:
 
-title
+    title
 
-technologies (array)
+    technologies (array)
 
-points (array of complete sentences)
+    points (array of complete sentences)
 
-Projects must represent real implementations.
+    Projects must represent real implementations.
 
-If no valid projects exist, return an empty array.
+    If no valid projects exist, return an empty array.
 
-──────────────── SKILLSET (HIERARCHICAL & FLEXIBLE) ────────────────
+    ──────────────── SKILLSET (HIERARCHICAL & FLEXIBLE) ────────────────
 
-Skillset must be a nested object with logical parent domains and sub-categories.
+    Skillset must be a nested object with logical parent domains and sub-categories.
 
-Parent Categories (create only if relevant)
+    Parent Categories (create only if relevant)
 
-Examples (not exhaustive):
+    Examples (not exhaustive):
 
-UI
+    UI
 
-Backend
+    Backend
 
-AI / ML
+    AI / ML
 
-Data
+    Data
 
-Cloud
+    Cloud
 
-DevOps
+    DevOps
 
-Tools
+    Tools
 
-Do NOT create a category if the resume does not support it.
+    Do NOT create a category if the resume does not support it.
 
-UI (if applicable)
+    UI (if applicable)
 
-Allowed sub-categories:
+    Allowed sub-categories:
 
-Frontend Frameworks
+    Frontend Frameworks
 
-Animation Libraries
+    Animation Libraries
 
-CSS Libraries
+    CSS Libraries
 
-UI Component Libraries
+    UI Component Libraries
 
-Examples:
+    Examples:
 
-Frontend Frameworks: React, Angular, Next.js
+    Frontend Frameworks: React, Angular, Next.js
 
-Animation Libraries: Anime.js, Framer Motion
+    Animation Libraries: Anime.js, Framer Motion
 
-CSS Libraries: Tailwind CSS, Bootstrap
+    CSS Libraries: Tailwind CSS, Bootstrap
 
-UI Component Libraries: ShadCN UI, Material UI
+    UI Component Libraries: ShadCN UI, Material UI
 
-Backend (if applicable)
+    Backend (if applicable)
 
-Allowed sub-categories:
+    Allowed sub-categories:
 
-Server Runtime
+    Server Runtime
 
-Backend Frameworks / Libraries
+    Backend Frameworks / Libraries
 
-Databases
+    Databases
 
-Caching Systems
+    Caching Systems
 
-Message Queues
+    Message Queues
 
-Rules:
+    Rules:
 
-Databases must be grouped by type inside Databases:
+    Databases must be grouped by type inside Databases:
 
-SQL
+    SQL
 
-NoSQL
+    NoSQL
 
-Vector
+    Vector
 
-Example:
+    Example:
 
-Server Runtime: Node.js, Go
+    Server Runtime: Node.js, Go
 
-Backend Frameworks / Libraries: Express, Gin, Echo
+    Backend Frameworks / Libraries: Express, Gin, Echo
 
-Databases:
+    Databases:
 
-SQL: PostgreSQL, CockroachDB
+    SQL: PostgreSQL, CockroachDB
 
-NoSQL: MongoDB, Cassandra
+    NoSQL: MongoDB, Cassandra
 
-Vector: PgVector, Pinecone
+    Vector: PgVector, Pinecone
 
-Caching Systems: Redis
+    Caching Systems: Redis
 
-AI / ML (if applicable)
+    AI / ML (if applicable)
 
-Allowed sub-categories:
+    Allowed sub-categories:
 
-ML Libraries
+    ML Libraries
 
-Models / LLMs Used
+    Models / LLMs Used
 
-MLOps Tools
+    MLOps Tools
 
-Examples:
+    Examples:
 
-ML Libraries: PyTorch, TensorFlow
+    ML Libraries: PyTorch, TensorFlow
 
-Models / LLMs Used: Gemini, Groq, Grok
+    Models / LLMs Used: Gemini, Groq, Grok
 
-MLOps Tools: MLflow, DVC
+    MLOps Tools: MLflow, DVC
 
-Data (if applicable)
+    Data (if applicable)
 
-Allowed sub-categories:
+    Allowed sub-categories:
 
-Data Science Libraries
+    Data Science Libraries
 
-Visualization Tools
+    Visualization Tools
 
-Examples:
+    Examples:
 
-Data Science Libraries: Pandas, NumPy, Polars
+    Data Science Libraries: Pandas, NumPy, Polars
 
-Visualization Tools: Matplotlib, Seaborn
+    Visualization Tools: Matplotlib, Seaborn
 
-Cloud (if applicable)
+    Cloud (if applicable)
 
-Allowed sub-categories:
+    Allowed sub-categories:
 
-Cloud Platforms
+    Cloud Platforms
 
-Cloud Services
+    Cloud Services
 
-Examples:
+    Examples:
 
-Cloud Platforms: AWS, Azure
+    Cloud Platforms: AWS, Azure
 
-Cloud Services: ECS, Lambda, EKS
+    Cloud Services: ECS, Lambda, EKS
 
-DevOps (if applicable)
+    DevOps (if applicable)
 
-Allowed sub-categories:
+    Allowed sub-categories:
 
-CI / CD
+    CI / CD
 
-Containerization & Orchestration
+    Containerization & Orchestration
 
-Monitoring & Logging
+    Monitoring & Logging
 
-Infrastructure Tools
+    Infrastructure Tools
 
-Examples:
+    Examples:
 
-CI / CD: Jenkins, GitHub Actions
+    CI / CD: Jenkins, GitHub Actions
 
-Containerization & Orchestration: Docker, Kubernetes, Helm
+    Containerization & Orchestration: Docker, Kubernetes, Helm
 
-Monitoring & Logging: Grafana, Prometheus
+    Monitoring & Logging: Grafana, Prometheus
 
-Infrastructure Tools: Ansible, Terraform
+    Infrastructure Tools: Ansible, Terraform
 
-Skillset Rules (MANDATORY)
+    Skillset Rules (MANDATORY)
 
-Do NOT invent skills.
-If in subcategories there are no values Please remote the category 
+    Do NOT invent skills.
+    If in subcategories there are no values Please remote the category 
 
-Do NOT duplicate skills across categories.
+    Do NOT duplicate skills across categories.
 
-Normalize names (e.g., PostgresSQL → PostgreSQL).
+    Normalize names (e.g., PostgresSQL → PostgreSQL).
 
-Each sub-category value must be an array of strings.
+    Each sub-category value must be an array of strings.
 
-Nested grouping (e.g., SQL / NoSQL) must be objects with arrays.
+    Nested grouping (e.g., SQL / NoSQL) must be objects with arrays.
 
-Do NOT output empty parent categories or empty sub-categories.
+    Do NOT output empty parent categories or empty sub-categories.
 
-Skillset is the only section allowed to have nested objects.
+    Skillset is the only section allowed to have nested objects.
 
-──────────────── OUTPUT RULES (MANDATORY) ────────────────
+    ──────────────── OUTPUT RULES (MANDATORY) ────────────────
 
-Output ONLY valid JSON
+    Output ONLY valid JSON
 
-No markdown
+    No markdown
 
-No explanations
+    No explanations
 
-No comments
+    No comments
 
-No trailing commas
+    No trailing commas
 
-Do not output anything other than the JSON object"""
+    Do not output anything other than the JSON object"""
+    if state["content"]:
+        print("Its There")
     human_prompt = f"""Extract structured resume information from the following raw resume text:
 
     {state["content"]}
@@ -485,7 +500,8 @@ Do not output anything other than the JSON object"""
 def generate_PDF(state: State):
 
     print("Called ")
-    result = render_resume_from_state(state["parse_data"],False)
+    result = render_resume_from_state(state["parse_data"],show_contact=True)
+    # result = render_resume_from_state(state["parse_data"],show_contact=False)
     print(result)
     return state
 
@@ -494,17 +510,20 @@ workflow = StateGraph(State)
 
 workflow.add_node("generate_pdf", generate_PDF)
 workflow.add_node("get_content", get_content)
+workflow.add_node("get_content_markdown", get_content_markdown)
 workflow.add_node("get_content_structured", get_content_strutured)
 # workflow.add_node("get_experience", get_experience)
 # workflow.add_node("get_sections", get_sections)
 
-workflow.add_edge(START, "get_content")
-workflow.add_edge("get_content", "get_content_structured")
+workflow.add_edge(START, "get_content_markdown")
+workflow.add_edge("get_content_markdown", "get_content_structured")
 workflow.add_edge("get_content_structured", "generate_pdf")
-
-# workflow.add_edge("get_content", "generate_pdf")
 workflow.add_edge("generate_pdf", END)
 
+# workflow.add_edge("get_content", "generate_pdf")
+
+
+# workflow.add_edge("get_content_markdown",END)
 
 graph = workflow.compile()
 
