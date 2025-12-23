@@ -14,7 +14,7 @@ from main import render_resume_from_state
 import os
 from markitdown import MarkItDown
 
-
+from google import genai
 
 
 from langchain.agents import create_agent
@@ -23,6 +23,9 @@ from langgraph.graph import StateGraph, START, END
 from langchain_groq import ChatGroq
 
 load_dotenv()
+
+client = genai.Client()
+model_name = "gemini-2.0-flash"
 
 
 class State(TypedDict):
@@ -104,17 +107,49 @@ def get_content(state: State):
     except Exception as e:
         return {**state, "error": str(e), "status": "FAILED"}
 
-def get_content_markdown(state:State):
+
+def get_content_markdown(state: State):
     file_path = state.get("file_path")
-    md = MarkItDown(enable_plugins=False) # Set to True to enable plugins
+    md = MarkItDown(enable_plugins=False)  # Set to True to enable plugins
+    if file_path.endswith(".jpg"):
+        md = MarkItDown(llm_client=client, llm_model=model_name)
     result = md.convert(file_path)
     print("Markdown content started---------------------------------------")
     print(result.text_content)
     state["content"] = result.text_content
     print("Markdown content ended---------------------------------------")
+    urls = []
+    markdown_text = result.text_content
+    # ---- PDF URLs ----
+    if file_path.lower().endswith(".pdf"):
+        import pdfplumber
+
+        with pdfplumber.open(file_path) as pdf:
+            for page in pdf.pages:
+                if page.annots:
+                    for annot in page.annots:
+                        uri = annot.get("uri")
+                        if uri:
+                            urls.append(uri)
+
+    elif file_path.lower().endswith(".docx"):
+        from docx import Document
+        from docx.opc.constants import RELATIONSHIP_TYPE as RT
+
+        doc = Document(file_path)
+        for rel in doc.part.rels.values():
+            if rel.reltype == RT.HYPERLINK:
+                urls.append(rel.target_ref)
+
+    if urls:
+        markdown_text += "\n\n---\n**Links found in document:**\n"
+        for url in sorted(set(urls)):
+            markdown_text += f"- {url}\n"
+    print(urls)
+    state["content"] = markdown_text
     return state
 
-    
+
 def get_content_strutured(state: State):
     system_prompt = """You are an expert Resume Information Extraction and Normalization Agent.
 
@@ -131,6 +166,16 @@ def get_content_strutured(state: State):
     "sections": {
     "Career Summary": [
     "string"
+    ],
+    "Professional History": [
+    {
+    "title": "string",
+    "company": "string",
+    "timespan": "string",
+    "points": [
+    "string"
+    ]
+    }
     ],
     "Skillset": {
     },
@@ -264,6 +309,24 @@ def get_content_strutured(state: State):
     Do NOT include years.
 
     If no valid academic education exists, return an empty array.
+
+    PROFESSIONAL HISTORY
+
+    Extract work experience with job titles, companies, and time spans.
+
+    Each entry must include:
+
+    title (job position)
+
+    company (organization name)
+
+    timespan (employment duration, e.g., "Jan 2023 - Present")
+
+    points (array of achievements/responsibilities)
+
+    Include specific dates when available.
+
+    If no work experience exists, return an empty array.
 
     PROJECT SHOWCASE
 
@@ -500,8 +563,7 @@ def get_content_strutured(state: State):
 def generate_PDF(state: State):
 
     print("Called ")
-    result = render_resume_from_state(state["parse_data"],show_contact=True)
-    # result = render_resume_from_state(state["parse_data"],show_contact=False)
+    result = render_resume_from_state(state["parse_data"], show_contact=True)
     print(result)
     return state
 
@@ -517,10 +579,8 @@ workflow.add_node("get_content_structured", get_content_strutured)
 
 workflow.add_edge(START, "get_content_markdown")
 workflow.add_edge("get_content_markdown", "get_content_structured")
-workflow.add_edge("get_content_structured", "generate_pdf")
+workflow.add_edge("get_content_structured","generate_pdf")
 workflow.add_edge("generate_pdf", END)
-
-# workflow.add_edge("get_content", "generate_pdf")
 
 
 # workflow.add_edge("get_content_markdown",END)
@@ -543,14 +603,14 @@ graph = workflow.compile()
 # print(response)
 INPUT_DIR = "ResumeFolder"
 
-for filename in os.listdir(INPUT_DIR):
+def get_response(file_path)->str:  
     try:
-        file_path = os.path.join(INPUT_DIR, filename)
         response = graph.invoke(
             {
                 "file_path": file_path,
             }
         )
-        print(response)
     except Exception as e:
-        print(f"Error processing {filename}: {e}")
+        return f"Error extracting content: {str(e)}"
+    return f"the file named {file_path} is created"
+

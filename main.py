@@ -3,8 +3,50 @@ from reportlab.pdfgen import canvas
 from reportlab.lib.colors import HexColor, white
 from reportlab.lib.utils import simpleSplit, ImageReader
 from reportlab.platypus import Table, TableStyle
+from reportlab.platypus import Paragraph
+from reportlab.lib.styles import getSampleStyleSheet
+from reportlab.platypus import Paragraph
+from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+
 from datetime import datetime
 import os
+
+styles = getSampleStyleSheet()
+
+TEXT = HexColor("#091448")
+HEADER_CONTENT_TOP_OFFSET = 35
+
+# ---------------------------------Global Configs---------------
+HEADER_STYLE = ParagraphStyle(
+    "HeaderStyle",
+    parent=styles["Normal"],
+    fontName="Helvetica-Bold",
+    fontSize=9,
+    textColor=white,      # 🔴 CRITICAL FIX
+    alignment=1,
+    leading=11,
+)
+
+CELL_STYLE = ParagraphStyle(
+    "CellStyle",
+    parent=styles["Normal"],
+    fontName="Helvetica",
+    fontSize=9,
+    textColor=TEXT,
+    leading=11,
+    wordWrap="CJK",       # 🔴 CRITICAL FIX
+)
+
+def header_cell(text):
+    return Paragraph(text, HEADER_STYLE)
+
+def body_cell(text):
+    return Paragraph(text if text else "", CELL_STYLE)
+
+
+
+
+
 
 # ---------------- PAGE CONFIG ----------------
 
@@ -16,13 +58,15 @@ LINE_HEIGHT = 14
 SECTION_SPACING = 30
 BASE_HEADER_HEIGHT = 70
 CONTACT_EXTRA_HEIGHT = 60  # more fields
-SPACE_BEFORE_SECTION=20
-FIRST_PAGE_HEADER_HEIGHT = 110
+SPACE_BEFORE_SECTION = 20
+FIRST_PAGE_HEADER_HEIGHT = 80
+FIRST_PAGE_HEADER_WITH_CONTACT = 90
+FIRST_PAGE_HEADER_NO_CONTACT = 70
 OTHER_PAGE_HEADER_HEIGHT = 60
 CURRENT_PAGE = 1
 
-LOGO_X_FIRST_PAGE = LEFT_MARGIN  -30      # current position
-LOGO_X_OTHER_PAGES = 20                # more left (near page edge)
+LOGO_X_FIRST_PAGE = LEFT_MARGIN - 30  # current position
+LOGO_X_OTHER_PAGES = 20  # more left (near page edge)
 
 
 # ---------------- COLORS ----------------
@@ -34,16 +78,74 @@ TABLE_BG = HexColor("#F7F9FC")
 
 # ---------------- OUTPUT ----------------
 
+
+def cell(text, bold=False):
+    style = styles["Normal"]
+    style.fontName = "Helvetica-Bold" if bold else "Helvetica"
+    style.fontSize = 9
+    style.leading = 11
+    style.wordWrap = "CJK"  # IMPORTANT: forces wrapping
+    return Paragraph(text, style)
+
+
 def output_path(name):
     os.makedirs("OutputFolder", exist_ok=True)
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
     return f"OutputFolder/{name.replace(' ', '_')}_{ts}.pdf"
 
+
+def extract_handle(url):
+    if not url or url.lower() == "none":
+        return None
+    return url.rstrip("/").split("/")[-1]
+
+
 # ---------------- HEADER ----------------
+
+
+def draw_icon_text(c, icon_path, text, start_x, center_y, font="Helvetica", size=9):
+    ICON_SIZE = 16
+    ICON_GAP = 8
+
+    text_width = c.stringWidth(text, font, size)
+
+    # Icon vertically centered
+    icon_y = center_y - ICON_SIZE / 2
+
+    # Text baseline adjusted to visual center
+    text_y = center_y - size * 0.3
+
+    c.drawImage(
+        icon_path,
+        start_x,
+        icon_y,
+        ICON_SIZE,
+        ICON_SIZE,
+        mask="auto",
+    )
+
+    c.setFont(font, size)
+    c.drawString(
+        start_x + ICON_SIZE + ICON_GAP,
+        text_y,
+        text,
+    )
+
+    return start_x + ICON_SIZE + ICON_GAP + text_width
+
+
 
 def draw_header(c, name, contact, page_no, logo_path="refernce/logoWhite.png"):
     is_first_page = page_no == 1
-    header_height = FIRST_PAGE_HEADER_HEIGHT if is_first_page else OTHER_PAGE_HEADER_HEIGHT
+
+    if is_first_page:
+        if contact:   # show_contact=True
+            header_height = FIRST_PAGE_HEADER_WITH_CONTACT
+        else:         # show_contact=False
+            header_height = FIRST_PAGE_HEADER_NO_CONTACT
+    else:
+        header_height = OTHER_PAGE_HEADER_HEIGHT
+
 
     # Background
     c.setFillColor(BG_DARK)
@@ -65,11 +167,9 @@ def draw_header(c, name, contact, page_no, logo_path="refernce/logoWhite.png"):
             mask="auto",
         )
 
-
-    # Name + Contact (RIGHT – ONLY first page)
     if is_first_page:
         right_x = RIGHT_MARGIN
-        y = PAGE_HEIGHT - 30
+        y = PAGE_HEIGHT - HEADER_CONTENT_TOP_OFFSET
 
         c.setFont("Helvetica-Bold", 20)
         c.setFillColor(white)
@@ -79,29 +179,131 @@ def draw_header(c, name, contact, page_no, logo_path="refernce/logoWhite.png"):
 
         # -------- CONTACT (ONLY IF PRESENT) --------
         if contact:
-            c.setFont("Helvetica", 9)
-            for label, value, link in [
-                ("Phone", contact.get("phone"), f"tel:{contact.get('phone')}"),
-                ("Email", contact.get("email"), f"mailto:{contact.get('email')}"),
-                ("LinkedIn", contact.get("linkedin"), contact.get("linkedin")),
-                ("GitHub", contact.get("github"), contact.get("github")),
-                ("Location", contact.get("location"), None),
-            ]:
-                if value:
-                    text = f"{label}: {value}"
-                    width = c.stringWidth(text, "Helvetica", 9)
-                    x = right_x - width
-                    c.drawString(x, y, text)
-                    if link:
-                        c.linkURL(link, (x, y, x + width, y + 10))
-                    y -= 12
+            ICON_SIZE = 16
+            ICON_GAP = 1
+            ROW_GAP = 18
 
+            c.setFont("Helvetica", 9)
+
+            phone = contact.get("phone")
+            email = contact.get("email")
+            linkedin_url = contact.get("linkedin")
+            github_url = contact.get("github")
+
+            linkedin_handle = extract_handle(linkedin_url)
+            github_handle = extract_handle(github_url)
+
+            # -------- ROW 1 : PHONE + LINKEDIN --------
+            row_y = y
+
+            # LinkedIn (rightmost)
+            ROW_CENTER_Y = y
+
+# LinkedIn (right)
+            if linkedin_handle:
+                text_w = c.stringWidth(linkedin_handle, "Helvetica", 9)
+                total_w = 16 + 4 + text_w
+                li_x = right_x - total_w
+
+                draw_icon_text(
+                    c,
+                    "assets/linkedin.png",
+                    linkedin_handle,
+                    li_x,
+                    ROW_CENTER_Y,
+                )
+
+                c.linkURL(
+                    linkedin_url,
+                    (li_x, ROW_CENTER_Y - 8, right_x, ROW_CENTER_Y + 8),
+                    relative=0,
+                )
+
+                phone_right_limit = li_x - 16
+            else:
+                phone_right_limit = right_x
+
+            # Phone (left)
+            if phone:
+                phone_text = phone
+                phone_w = c.stringWidth(phone_text, "Helvetica", 9)
+                total_w = 16 + 4 + phone_w
+                phone_x = phone_right_limit - total_w
+
+                draw_icon_text(
+                    c,
+                    "assets/phone.png",
+                    phone_text,
+                    phone_x,
+                    ROW_CENTER_Y,
+                )
+            if phone:
+                phone_text = phone
+                phone_w = c.stringWidth(phone_text, "Helvetica", 9)
+                total_w = 16 + 4 + phone_w
+                phone_x = phone_right_limit - total_w
+
+                draw_icon_text(
+                    c,
+                    "assets/phone.png",
+                    phone_text,
+                    phone_x,
+                    ROW_CENTER_Y,
+                )
+
+
+            # -------- ROW 2 : EMAIL + GITHUB --------
+            row_y -= ROW_GAP
+
+            ROW_CENTER_Y -= ROW_GAP
+
+            # GitHub (right)
+            if github_handle:
+                gh_w = c.stringWidth(github_handle, "Helvetica", 9)
+                total_w = 16 + 4 + gh_w
+                gh_x = right_x - total_w
+
+                draw_icon_text(
+                    c,
+                    "assets/github.png",
+                    github_handle,
+                    gh_x,
+                    ROW_CENTER_Y,
+                )
+
+                c.linkURL(
+                    github_url,
+                    (gh_x, ROW_CENTER_Y - 8, right_x, ROW_CENTER_Y + 8),
+                    relative=0,
+                )
+
+                email_right_limit = gh_x - 16
+            else:
+                email_right_limit = right_x
+
+            # Email (left)
+            if email:
+                email_w = c.stringWidth(email, "Helvetica", 9)
+                total_w = 16 + 4 + email_w
+                email_x = email_right_limit - total_w
+
+                draw_icon_text(
+                    c,
+                    "assets/email.png",
+                    email,
+                    email_x,
+                    ROW_CENTER_Y,
+                )
+
+
+            y = row_y - ROW_GAP
 
     # 🔴 RESET CANVAS STATE
     c.setFillColor(TEXT)
     c.setFont("Helvetica", 10)
 
     return header_height
+
 
 def start_new_page(c, name, contact):
     global CURRENT_PAGE
@@ -110,8 +312,6 @@ def start_new_page(c, name, contact):
 
     header_height = draw_header(c, name, contact, CURRENT_PAGE)
     return PAGE_HEIGHT - header_height - 30
-
-
 
 
 def draw_text(c, text, x, y, max_width, name, contact, size=10, bold=False):
@@ -127,6 +327,7 @@ def draw_text(c, text, x, y, max_width, name, contact, size=10, bold=False):
         c.drawString(x, y, line)
         y -= LINE_HEIGHT
     return y
+
 
 def draw_bullet(c, text, y, name, contact):
     lines = simpleSplit(text, "Helvetica", 10, RIGHT_MARGIN - LEFT_MARGIN - 14)
@@ -144,6 +345,7 @@ def draw_bullet(c, text, y, name, contact):
         y -= LINE_HEIGHT
     return y
 
+
 def section_title(c, title, y, name, contact):
     y -= SPACE_BEFORE_SECTION
     if y < BOTTOM_MARGIN + 30:
@@ -156,72 +358,92 @@ def section_title(c, title, y, name, contact):
     c.line(LEFT_MARGIN, y, RIGHT_MARGIN, y)
     return y - 16
 
+
 # ---------------- SKILLSET ----------------
 
-def draw_skillset_table(c, skillset, y, name, contact):
-    table_data = [["Domain", "Category", "Skills"]]
 
+def draw_skillset_table(c, skillset, y, name, contact):
+    # ---------------- HEADER ROW ----------------
+    table_data = [
+        [
+            header_cell("Domain"),
+            header_cell("Category"),
+            header_cell("Skills"),
+        ]
+    ]
+
+    # ---------------- DATA ROWS ----------------
     for domain, domain_data in skillset.items():
 
-        # -------- CASE 1: DOMAIN IS A LIST --------
+        # ---- CASE 1: DOMAIN IS A LIST ----
         if isinstance(domain_data, list):
             if domain_data:
                 table_data.append([
-                    domain,
-                    "",
-                    ", ".join(domain_data)
+                    body_cell(domain),
+                    body_cell(""),
+                    body_cell(", ".join(domain_data)),
                 ])
             continue
 
-        # -------- CASE 2: DOMAIN IS A DICT --------
+        # ---- CASE 2: DOMAIN IS A DICT ----
         first_row = True
 
         for category, values in domain_data.items():
 
-            # Nested dict (e.g., Databases -> SQL / NoSQL)
+            # Nested dict (e.g., Databases → SQL / NoSQL)
             if isinstance(values, dict):
                 for subcat, subvals in values.items():
                     if subvals:
                         table_data.append([
-                            domain if first_row else "",
-                            f"{category} ({subcat})",
-                            ", ".join(subvals)
+                            body_cell(domain if first_row else ""),
+                            body_cell(f"{category} ({subcat})"),
+                            body_cell(", ".join(subvals)),
                         ])
                         first_row = False
 
             # Normal list
-            elif isinstance(values, list):
-                if values:   # skip empty lists safely
-                    table_data.append([
-                        domain if first_row else "",
-                        category,
-                        ", ".join(values)
-                    ])
-                    first_row = False
+            elif isinstance(values, list) and values:
+                table_data.append([
+                    body_cell(domain if first_row else ""),
+                    body_cell(category),
+                    body_cell(", ".join(values)),
+                ])
+                first_row = False
 
-    # Nothing to render
+    # ---------------- NOTHING TO RENDER ----------------
     if len(table_data) == 1:
         return y
 
+    # ---------------- TABLE ----------------
     table = Table(
         table_data,
-        colWidths=[90, 160, RIGHT_MARGIN - LEFT_MARGIN - 250]
+        colWidths=[
+            90,
+            160,
+            RIGHT_MARGIN - LEFT_MARGIN - 250,
+        ],
+        repeatRows=1,   # header repeats on page breaks
     )
 
-    table.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (-1, 0), BG_DARK),
-        ("TEXTCOLOR", (0, 0), (-1, 0), white),
-        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-        ("FONTSIZE", (0, 0), (-1, -1), 9),
-        ("GRID", (0, 0), (-1, -1), 0.5, SECTION),
-        ("BACKGROUND", (0, 1), (-1, -1), TABLE_BG),
-        ("VALIGN", (0, 0), (-1, -1), "TOP"),
-        ("LEFTPADDING", (0, 0), (-1, -1), 6),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 6),
-        ("TOPPADDING", (0, 0), (-1, -1), 4),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
-    ]))
+    table.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, 0), BG_DARK),
+                ("GRID", (0, 0), (-1, -1), 0.5, SECTION),
+                ("BACKGROUND", (0, 1), (-1, -1), TABLE_BG),
 
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                ("LEFTPADDING", (0, 0), (-1, -1), 6),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+                ("TOPPADDING", (0, 0), (-1, -1), 4),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+
+                ("WORDWRAP", (0, 0), (-1, -1), True),
+            ]
+        )
+    )
+
+    # ---------------- PAGINATION ----------------
     table.wrapOn(c, PAGE_WIDTH, PAGE_HEIGHT)
     height = table._height
 
@@ -229,10 +451,50 @@ def draw_skillset_table(c, skillset, y, name, contact):
         y = start_new_page(c, name, contact)
 
     table.drawOn(c, LEFT_MARGIN, y - height)
+
     return y - height - 14
 
 
-# ---------------- PROJECTS ----------------
+
+def draw_professional_history(c, history, y, name, contact):
+    y = section_title(c, "Employment History", y, name, contact)
+
+    for job in history:
+        # Job title and company
+        title_company = f"{job['title']} at {job['company']}"
+        y = draw_text(
+            c,
+            title_company,
+            LEFT_MARGIN,
+            y,
+            RIGHT_MARGIN - LEFT_MARGIN,
+            name,
+            contact,
+            bold=True,
+        )
+
+        if job.get("timespan"):
+            y -= 2
+            y = draw_text(
+                c,
+                job["timespan"],
+                LEFT_MARGIN,
+                y,
+                RIGHT_MARGIN - LEFT_MARGIN,
+                name,
+                contact,
+                size=9.3,
+            )
+        y -= 3
+
+        # Job points
+        for point in job.get("points", []):
+            y = draw_bullet(c, point, y, name, contact)
+
+        y -= 8
+
+    return y
+
 
 def draw_projects(c, projects, y, name, contact):
     y = section_title(c, "Project Showcase", y, name, contact)
@@ -251,6 +513,7 @@ def draw_projects(c, projects, y, name, contact):
 
         tech = ", ".join(project.get("technologies", []))
         if tech:
+            y -= 2
             y = draw_text(
                 c,
                 f"Technologies: {tech}",
@@ -259,8 +522,9 @@ def draw_projects(c, projects, y, name, contact):
                 RIGHT_MARGIN - LEFT_MARGIN,
                 name,
                 contact,
-                size=9,
+                size=9.3,
             )
+        y-=3
 
         for point in project.get("points", []):
             y = draw_bullet(c, point, y, name, contact)
@@ -269,11 +533,13 @@ def draw_projects(c, projects, y, name, contact):
 
     return y
 
+
 # ---------------- MAIN ----------------
+
 
 def render_resume_from_state(state, show_contact=True):
     global CURRENT_PAGE
-    CURRENT_PAGE = 1   # ✅ MUST be first
+    CURRENT_PAGE = 1  # ✅ MUST be first
 
     resume = state["resume"]
     name = resume["name"]
@@ -295,7 +561,11 @@ def render_resume_from_state(state, show_contact=True):
 
     summary = " ".join(resume.get("summary", []))
     if summary:
-        y = draw_text(c, summary, LEFT_MARGIN, y, RIGHT_MARGIN - LEFT_MARGIN, name, contact)
+        y +=20
+        y = section_title(c, "Objectives", y, name, contact)
+        y = draw_text(
+            c, summary, LEFT_MARGIN, y, RIGHT_MARGIN - LEFT_MARGIN, name, contact
+        )
         y -= 10
 
     career = resume["sections"].get("Career Summary", [])
@@ -308,6 +578,10 @@ def render_resume_from_state(state, show_contact=True):
     if skills:
         y = section_title(c, "Skillset", y, name, contact)
         y = draw_skillset_table(c, skills, y, name, contact)
+
+    professional_history = resume["sections"].get("Professional History", [])
+    if professional_history:
+        y = draw_professional_history(c, professional_history, y, name, contact)
 
     projects = resume["sections"].get("Project Showcase", [])
     if projects:
@@ -323,12 +597,7 @@ def render_resume_from_state(state, show_contact=True):
     print("PDF generated successfully")
 
 
-# ---------------- RUN ----------------
 
-# Call render_resume_from_state(state)
-
-
-# ---------------- SAMPLE STATE ----------------
 
 state = {
     "resume": {
@@ -382,6 +651,28 @@ state = {
                     ],
                 },
             ],
+            "Professional History": [
+                {
+                    "title": "DevOps Engineer",
+                    "company": "Tech Solutions Inc.",
+                    "timespan": "Jan 2023 - Present",
+                    "points": [
+                        "Led cloud infrastructure migration reducing operational costs by 30%",
+                        "Implemented automated CI/CD pipelines serving 50+ microservices",
+                        "Managed Kubernetes clusters handling 10M+ daily requests",
+                    ],
+                },
+                {
+                    "title": "Junior DevOps Engineer",
+                    "company": "StartupXYZ",
+                    "timespan": "Jun 2022 - Dec 2022",
+                    "points": [
+                        "Containerized legacy applications using Docker",
+                        "Set up monitoring and alerting systems using Prometheus and Grafana",
+                        "Automated deployment processes reducing release time by 50%",
+                    ],
+                },
+            ],
             "Skillset": {
                 "DevOps": {
                     "CI / CD": ["GitHub Actions", "Jenkins"],
@@ -417,5 +708,4 @@ state = {
     }
 }
 
-# ---------------- RUN ----------------
-# render_resume_from_state(state,True)
+# render_resume_from_state(state, True)
